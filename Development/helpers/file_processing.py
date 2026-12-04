@@ -291,7 +291,8 @@ def updateControl(control_type, DML_function, fileLoc=None, connection_object=No
     else:
         raise Exception("Incorrect or invalid parameters supplied or invalid record id supplied when specifying updates, please try again")
 
-def getDataFrame(source_type, path, ext=None, connection_object=None, skip_rows=0,sheet_name=None):
+def getDataFrame(source_type, path, ext=None, connection_object=None, skip_rows=0,sheet_name=None,engine=None,record_id=None,
+                 sep=',',operation=None, spark_session=None, jdbc_url=None, jdbc_driver=None, jdbc_properties=None,**kwargs):
     """Return a dataframe from a given source type and path reference
 
     :param source_type: Specify the dataframe source type. Options are "File" or "SQL"
@@ -315,59 +316,113 @@ def getDataFrame(source_type, path, ext=None, connection_object=None, skip_rows=
     :rtype: Pandas.DataFrame
     
     """
+   
+        
+    if engine=="pandas":
+            if (source_type=='File' and isinstance(ext, str) and ext in ["XLS","XLSX"]):
+                try:
+                    fileDF= pd.read_excel(path, skiprows=skip_rows,sheet_name=sheet_name)
+                    logger.info("Creating source file dataframe...")
+                except Exception as e:
+                    logger.error(e)
+                    updateControl(
+                        control_type="Error",
+                        DML_function="insert",
+                        connection_object=connection_object,
+                        record_id= int(*record_id),
+                        error_msg=str(e).replace(r"'",r"''")
+                    )
+                    raise
+                else:
+                    return fileDF
 
-    if (source_type=='File' and isinstance(ext, str) and ext=="XLS"):
-        try:
-            fileDF= pd.read_excel(path, skiprows=skip_rows,sheet_name=sheet_name)
-            logger.info("Creating source file dataframe...")
-        except Exception as e:
-            logger.error(e)
-            updateControl(
-                control_type="Error",
-                DML_function="insert",
-                connection_object=connection_object,
-                record_id= int(*record_id),
-                error_msg=str(e).replace(r"'",r"''")
-            )
-            raise
-        else:
-            return fileDF
-
-    elif (source_type=='File' and isinstance(ext, str) and ext=="CSV"):
-        try:
-            fileDF = pd.read_csv(path, skiprows=skip_rows, sheet_name=sheet_name)
-            logger.info("Creating source file dataframe...")
-        except Exception as e:
-            logger.error(e)
-            updateControl(
-                control_type="Error",
-                DML_function="insert",
-                connection_object=connection_object,
-                record_id=int(*record_id),
-                error_msg=str(e).replace(r"'",r"''")
-            )
-            raise
-        else:
-            return fileDF
-    elif (source_type=="SQL"):
-        try:
-            with open(path, 'r') as qry:
-                logger.info("Creating destination datastore dataframe...")
-                sqlDF = pd.read_sql_query(qry.read(), connection_object)
-        except Exception as e:
-            logger.error(e)
-            updateControl(
-                control_type="Error",
-                DML_function="insert",
-                connection_object=connection_object,
-                record_id=int(*record_id),
-                error_msg=str(e).replace(r"'",r"''")
-            )
-            raise
-        else:
-            return sqlDF
-    else:
-        logger.warning("Invalid or unknown source specified. Valid sources are 'File' or 'SQL'. Please try again.")
+            elif (source_type=='File' and isinstance(ext, str) and ext=="CSV"):
+                try:
+                    fileDF = pd.read_csv(path, skiprows=skip_rows, sheet_name=sheet_name)
+                    logger.info("Creating source file dataframe...")
+                except Exception as e:
+                    logger.error(e)
+                    updateControl(
+                        control_type="Error",
+                        DML_function="insert",
+                        connection_object=connection_object,
+                        record_id=int(*record_id),
+                        error_msg=str(e).replace(r"'",r"''")
+                    )
+                    raise
+                else:
+                    return fileDF
+            elif (source_type=="SQL"):
+                try:
+                    with open(path, 'r') as qry:
+                        logger.info("Creating destination datastore dataframe...")
+                        sqlDF = pd.read_sql_query(qry.read(), connection_object)
+                except Exception as e:
+                    logger.error(e)
+                    updateControl(
+                        control_type="Error",
+                        DML_function="insert",
+                        connection_object=connection_object,
+                        record_id=int(*record_id),
+                        error_msg=str(e).replace(r"'",r"''")
+                    )
+                    raise
+                else:
+                    return sqlDF
+            else:
+                logger.warning("Invalid or unknown source specified. Valid sources are 'File' or 'SQL'. Please try again.")
+                
+    elif engine=="pyspark":
+            if spark_session is None:
+                raise ValueError("spark_session must be provided when engine is 'pyspark'")
+            
+            if (source_type == 'File' and isinstance(ext, str) and ext=="CSV"):
+                try:
+                    fileDF = spark_session.read \
+                        .option("header", "true") \
+                        .option("inferSchema", "true") \
+                        .csv(path)
+                        
+                    logger.info("Creating source file dataframe...")
+                    
+                except Exception as e:
+                    logger.error(e)
+                    updateControl(
+                        control_type="Error",
+                        DML_function="insert",
+                        connection_object=connection_object,
+                        record_id=int(*record_id),
+                        error_msg=str(e).replace(r"'",r"''")
+                    )
+                    raise
+                else:
+                    return fileDF
+            
+            elif (source_type == "SQL"):
+                    try:
+                        with open(path, 'r') as qry:
+                            logger.info("Creating destination datastore dataframe...")
+                            sqlDF = spark_session.read \
+                                .format("jdbc")\
+                                .option("url", jdbc_url) \
+                                .option("query", qry.read()) \
+                                .options(**jdbc_properties) \
+                                .load()
+                    except Exception as e:
+                        logger.error(e)
+                        updateControl(
+                            control_type="Error",
+                            DML_function="insert",
+                            connection_object=connection_object,
+                            record_id=int(*record_id),
+                            error_msg=str(e).replace(r"'",r"''")
+                        )
+                        raise
+                    
+                    else:
+                        return sqlDF
+            else:
+                logger.warning("Invalid or unknown source specified. Valid sources are 'File' or 'SQL'. Please try again.")
 
 def col_checks(df_dest, df_source, skip_cols=None):
     '''Checks where there have been anay columns added or removed between
@@ -392,10 +447,13 @@ def col_checks(df_dest, df_source, skip_cols=None):
     # Some columns from the database may be excluded
     if (isinstance(skip_cols, str) or isinstance(skip_cols, list)):
         df_dest = df_dest.drop(skip_cols, axis=1)
+        
+    elif(isinstance(skip_cols, str) or isinstance(skip_cols, list)):
+        df_dest = df_dest.drop(*skip_cols)
 
     # Convert dataframe columns to sets
-    destination_schema =  set(df_dest.columns.tolist())
-    source_schema = set(df_source.columns.tolist())
+    destination_schema =  set(df_dest.columns)
+    source_schema = set(df_source.columns)
 
     # Compare using set() and capture results
     missing = list(sorted(destination_schema - source_schema))
@@ -408,7 +466,7 @@ def col_checks(df_dest, df_source, skip_cols=None):
     matched_col = len(list(destination_schema.intersection(source_schema)))
     result['matched'] = matched_col
 
-    logger.info("...Results: %", result)
+    logger.info("...Results: %s", result)
     del df_dest
     del df_source
     return result
