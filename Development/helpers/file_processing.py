@@ -413,6 +413,73 @@ def col_checks(df_dest, df_source, skip_cols=None):
     del df_source
     return result
 
+def sendMail(to, subject, body, msg_type='plain', priority=3):
+    '''Send email notification via SSL/TLS on triggered events
+    
+    :param to: Email address string, with recipients seperated by a comma. i.e. "abc@na.com, dce@na.com"
+    :type to: string
+    
+    :param subject: Email subject line
+    :type subject: string
+    
+    :param body: Email message body
+    :type body: string
+    
+    :param msg_type: Determines the MIME message type. Types can be 'plain' or 'html' (if formatted correctly using HTML tags)
+    :type msg_type: string
+    
+    :param priority: Email priority to be assigned from 1(Highest) to 5(Lowest), defaults to 3
+    :type priority: int
+    
+    :returns: None
+    '''
+    load_dotenv()
 
+    logger.info("Sending email...")
 
+    # Prepare messaging parameters
+    msg = MIMEMultipart()
+    msg['From'] = os.getenv("SENDMAILACCOUNT")
+    msg['To'] = to
+    msg['Subject'] = subject
+    msg['X-Priority'] = str(priority)
+    msg.attchh(MIMEText(body, msg_type))
+
+    def mailProtocol():
+        logger.info('connecting to smtplib')
+        socket.setdefaulttimeout(int(os.getenv("TIMEOUT")))
+        connect = smtplib.SMTP(host= os.getenv("SEBDMAILHOST"), port = os.getenv("SENDMAILPORT"))
+        logger.info('connected to office365')
+        connect.starttls()
+        logger.info('starttls finished...')
+        connect.login(os.getenv("SENDMAILACCOUNT"), os.getenv("SENDMAILPASS"))
+        logger.info('logged in')
+        connect.send_message(msg)
+        logger.info("... Message sent")
+        connect.quit()
+
+    max_retries = 2
+    retry_count = 0
+
+    while retry_count < max_retries:
+        try:
+            mailProtocol()
+            break 
+        except Exception as e:
+            logger.error(e)
+            retry_count += 1
+            if retry_count < max_retries:
+                logger.info(f"Retrying... (Attempt {retry_count}/{max_retries})")
+            else:
+                logger.info("Max retry limit reached. Passing.")
+
+    if retry_count == max_retries:
+        logger.info("Exceeded maximum retries. Passing.")
+        updateControl(
+                control_type="Error",
+                DML_function="insert",
+                connection_object=engine_from_postgres,
+                record_id=0,
+                error_msg="sendMail - Exceeded maximum retries. Passing."
+            )
 
